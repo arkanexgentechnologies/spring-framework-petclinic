@@ -13,6 +13,7 @@ pipeline {
     }
 
     stages {
+
         stage('Git Checkout') {
             steps {
                 checkout scm
@@ -52,15 +53,57 @@ pipeline {
                 '''
             }
         }
+
+        stage('Update GitOps Repository') {
+            steps {
+                withCredentials([
+                    gitUsernamePassword(
+                        credentialsId: 'Github',
+                        gitToolName: 'Default'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+
+                        rm -rf petclinic-gitops
+
+                        git clone https://github.com/arkanexgentechnologies/petclinic-gitops.git
+
+                        cd petclinic-gitops
+
+                        sed -i -E \
+                        "s|(image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:)[^[:space:]]+|\\1${IMAGE_TAG}|" \
+                        kubernetes/petclinic/deployment.yaml
+
+                        echo "Updated deployment image:"
+                        grep "image:" kubernetes/petclinic/deployment.yaml
+
+                        git config user.name "Jenkins"
+                        git config user.email "jenkins@localhost"
+
+                        git add kubernetes/petclinic/deployment.yaml
+
+                        if ! git diff --cached --quiet; then
+                            git commit -m "Update PetClinic image to ${IMAGE_TAG}"
+                            git push origin main
+                        else
+                            echo "No GitOps changes to commit"
+                        fi
+                    '''
+                }
+            }
+        }
     }
 
     post {
         always {
             sh 'docker logout ${ECR_REGISTRY} || true'
         }
+
         success {
-            echo 'PetClinic image successfully pushed to AWS ECR!'
+            echo 'PetClinic CI/CD pipeline completed successfully!'
         }
+
         failure {
             echo 'Pipeline failed. Check Console Output.'
         }
